@@ -1,22 +1,35 @@
 name: Update dashboard
 on:
   schedule:
-    - cron: "*/30 * * * *"   # every 30 minutes (GitHub may run it a little late)
+    # GitHub starts only some of these, and hardly any on the hour or half hour when everybody asks: so four odd minutes
+    - cron: "11,26,41,56 * * * *"
+  push:
+    branches: [main]
+    paths: [render.py, .github/workflows/dashboard.yml]
   workflow_dispatch:          # lets you run it by hand from the Actions tab
 permissions:
   contents: write
+concurrency:                  # the newest run takes over from one that is waiting
+  group: dashboard
+  cancel-in-progress: true
 jobs:
   render:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get install -y fonts-dejavu-core
       - run: pip install pillow
-      - run: python render.py
-      - name: Commit new image
+      - name: Draw, save, and once more half an hour later if no other run came
         run: |
           git config user.name "dashboard-bot"
           git config user.email "dashboard-bot@users.noreply.github.com"
-          git add dashboard.png
-          git commit -m "Update dashboard" || echo "No change"
-          git push
+          for again in 1 0; do
+            python render.py
+            git add dashboard.png
+            if ! git diff --cached --quiet; then
+              git commit -qm "Update dashboard"
+              git pull -q --rebase -X theirs && git push -q
+            fi
+            if [ "$again" = 1 ]; then sleep 1750; fi
+          done
