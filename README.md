@@ -3,7 +3,7 @@
 Turns a jailbroken Kindle Paperwhite 3 (7th gen) into a screen with the weather in Westminster, London, the state of the Tube, and the next days off.
 
 How it works:
-1. A GitHub Action runs `render.py` about every half hour. GitHub skips many of its timed runs, so four are asked for each hour, and each draws twice.
+1. A GitHub Action runs `render.py` about every half hour. GitHub starts many of its timed runs late or not at all, so every hour has a timer of its own, and each run draws twice.
 2. It gets the weather from Open-Meteo, the state of the lines from TfL and the bank holidays from GOV.UK, and saves `dashboard.png` (1072×1448, grayscale).
 3. kindle-dash on the Kindle downloads that picture and shows it.
 
