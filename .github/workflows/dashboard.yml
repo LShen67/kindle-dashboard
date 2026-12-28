@@ -25,11 +25,15 @@ jobs:
           git config user.name "dashboard-bot"
           git config user.email "dashboard-bot@users.noreply.github.com"
           for again in 1 0; do
-            python render.py
-            git add dashboard.png
-            if ! git diff --cached --quiet; then
-              git commit -qm "Update dashboard"
-              git pull -q --rebase -X theirs && git push -q
-            fi
+            ok=0   # one failed try must not cost the picture of half an hour later as well
+            for try in 1 2 3; do
+              if python render.py; then
+                git add dashboard.png
+                git diff --cached --quiet || git commit -qm "Update dashboard"
+                if git pull -q --rebase -X theirs && git push -q; then ok=1; break; fi
+              fi
+              sleep 30
+            done
             if [ "$again" = 1 ]; then sleep 1750; fi
           done
+          [ "$ok" = 1 ]

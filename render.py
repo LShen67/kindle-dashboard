@@ -50,7 +50,9 @@ WMO = {
     95: "Thunderstorm", 96: "Thunderstorm", 99: "Thunderstorm",
 }
 GOOD, NIGHT = {10, 18}, 20     # TfL's numbers for "Good Service" and "No Issues", and for "Service Closed"
-CLOSED = {4, 5}                # "Planned Closure" and "Part Closure": works that were announced
+WORDS = {4: "Closed", 5: "Closed in part"}   # "Planned Closure" and "Part Closure": works that were announced
+LINES = ["Bakerloo", "Central", "Circle", "District", "Elizabeth line", "Hammersmith & City", "Jubilee", "Metropolitan",
+         "Northern", "Piccadilly", "Victoria", "Waterloo & City"]
 SHORT = {"Hammersmith & City": "H'smith & City", "Elizabeth line": "Elizabeth"}
 
 
@@ -103,23 +105,27 @@ def sample():
     return [weather, tube, {"england-and-wales": {"events": [{"title": "Early May bank holiday", "date": days[3], "notes": ""}]}}]
 
 
-def tube_rows(tube):
-    """[(what is wrong, which lines)], the worst first. The rest runs well."""
-    if not tube:
+def tube_rows(tube, expected=()):
+    """[(what is wrong, which lines)], the worst first. The rest runs well. expected: the lines TfL should tell about."""
+    if not tube or not isinstance(tube, list):
         return [("Not available just now", "")]
+    names = [line["name"] for line in tube]
+    tube = tube + [{"name": n} for n in expected if n not in names]
     worst, order = {}, {}
     for line in tube:
-        states = [(s["statusSeverity"], s["statusSeverityDescription"]) for s in line.get("lineStatuses", [])]
+        states = [(s["statusSeverity"], s["statusSeverityDescription"]) for s in line.get("lineStatuses") or []] or [(98, "No information")]
         bad = sorted(s for s in states if s[0] not in GOOD)
         if bad:
             number, text = bad[0]
-            text = "Closed in part" if number in CLOSED else text.capitalize()
-            worst.setdefault(text, []).append(SHORT.get(line["name"], line["name"]) + (" (all of it)" if number == 4 else ""))
+            text = WORDS.get(number) or text.capitalize()
+            worst.setdefault(text, []).append(SHORT.get(line["name"], line["name"]))
             order[text] = min(number, order.get(text, 99))
     if not worst:
         return [("Good service on all lines", "")]
-    if sum(len(v) for k, v in worst.items() if order[k] == NIGHT) == len(tube):
+    if NIGHT in order.values() and sum(len(v) for k, v in worst.items() if order[k] in (NIGHT, 4)) == len(tube):
         return [("Closed for the night", "")]
+    if len(worst) == 1 and len(tube) == sum(len(v) for v in worst.values()):
+        return [(list(worst)[0], "all lines")]
     rows = [(k, ", ".join(worst[k])) for k in sorted(worst, key=order.get)]
     if len(rows) > 4:              # there is room for four
         rows[3:] = [("Also trouble", ", ".join(r[1] for r in rows[3:]))]
@@ -149,12 +155,19 @@ def days_off(bank, today):
             coming = 1
             rows.append((name, when((a - today).days), span(a, b)))
     events = ((bank or {}).get("england-and-wales") or {}).get("events") or []
+    events = [e for e in events if e.get("date") and e.get("title")]
     for e in sorted(events, key=lambda e: e["date"]):
         d = date.fromisoformat(e["date"])
         if d >= today:
-            rows.append((e["title"].replace("’", "'"), when((d - today).days), d.strftime("%a %-d %b")))
+            moved = " (moved)" if "substitute" in (e.get("notes") or "").lower() else ""   # 27 Dec 2027 is "Christmas Day" there
+            rows.append((e["title"].replace("’", "'") + moved, when((d - today).days), d.strftime("%a %-d %b")))
             break
     return rows[:3]
+
+
+def num(v):
+    """A figure to show; a missing one is not 0."""
+    return "–" if v is None else round(v)
 
 
 def fit(d, text, f, width):
@@ -195,14 +208,14 @@ def render(data, out=OUT, now=None):
     rule(166)
 
     # Now
-    d.text((M, 172), f"{round(cur['temperature_2m'])}°", font=font(200, True), fill=0)
+    d.text((M, 172), f"{num(cur['temperature_2m'])}°", font=font(200, True), fill=0)
     x = 560
     d.text((x, 196), fit(d, WMO.get(cur["weather_code"], "—"), font(48, True), WIDTH - M - x), font=font(48, True), fill=0)
-    d.text((x, 266), f"Feels like {round(cur['apparent_temperature'])}°", font=font(36), fill=40)
-    d.text((x, 316), f"Wind {round(cur['wind_speed_10m'])} mph", font=font(36), fill=40)
-    d.text((x, 366), f"Humidity {cur['relative_humidity_2m']}%", font=font(36), fill=40)
-    sr, ss = daily["sunrise"][0][11:16], daily["sunset"][0][11:16]
-    d.text((M, 432), f"Today {round(daily['temperature_2m_min'][0])}° – {round(daily['temperature_2m_max'][0])}°"
+    d.text((x, 266), f"Feels like {num(cur['apparent_temperature'])}°", font=font(36), fill=40)
+    d.text((x, 316), f"Wind {num(cur['wind_speed_10m'])} mph", font=font(36), fill=40)
+    d.text((x, 366), f"Humidity {num(cur['relative_humidity_2m'])}%", font=font(36), fill=40)
+    sr, ss = (daily["sunrise"][0] or "")[11:16] or "–", (daily["sunset"][0] or "")[11:16] or "–"
+    d.text((M, 432), f"Today {num(daily['temperature_2m_min'][0])}° – {num(daily['temperature_2m_max'][0])}°"
                      f"   ·   Sunrise {sr}   Sunset {ss}", font=font(32), fill=40)
     rule(492)
 
@@ -217,8 +230,8 @@ def render(data, out=OUT, now=None):
         cx = M + col * n + col / 2
         for text, y, f, fill in (
             (times[i][11:16], 552, font(30), 60),
-            (f"{round(hourly['temperature_2m'][i])}°", 590, font(50, True), 0),
-            (f"{hourly['precipitation_probability'][i] or 0}%", 654, font(30), 60),
+            (f"{num(hourly['temperature_2m'][i])}°", 590, font(50, True), 0),
+            (f"{num(hourly['precipitation_probability'][i])}%", 654, font(30), 60),
         ):
             d.text((cx, y), text, font=f, fill=fill, anchor="ma")
     rule(708)
@@ -230,8 +243,8 @@ def render(data, out=OUT, now=None):
         day = datetime.fromisoformat(daily["time"][i]).strftime("%A")
         d.text((M, y), day, font=font(38, True), fill=0)
         d.text((M + 272, y + 3), fit(d, WMO.get(daily["weather_code"][i], "—"), font(34), 290), font=font(34), fill=40)
-        d.text((WIDTH - M - 222, y + 5), f"{daily['precipitation_probability_max'][i] or 0}% rain", font=font(30), fill=80, anchor="ra")
-        d.text((WIDTH - M, y), f"{round(daily['temperature_2m_min'][i])}° / {round(daily['temperature_2m_max'][i])}°",
+        d.text((WIDTH - M - 222, y + 5), f"{num(daily['precipitation_probability_max'][i])}% rain", font=font(30), fill=80, anchor="ra")
+        d.text((WIDTH - M, y), f"{num(daily['temperature_2m_min'][i])}° / {num(daily['temperature_2m_max'][i])}°",
                font=font(38, True), fill=0, anchor="ra")
         y += 54
     rule(938)
@@ -239,15 +252,16 @@ def render(data, out=OUT, now=None):
     # The Tube: what is wrong in bold, then the lines; at most four lines of text
     head(954, "TUBE AND ELIZABETH LINE")
     y, f = 994, font(32)
-    rows = tube_rows(tube)
+    rows = tube_rows(tube, LINES)
     for n, (what, lines) in enumerate(rows):
         big = font(38 if not lines else 32, True)
+        what = fit(d, what, big, 560 if lines else WIDTH - 2 * M)
         d.text((M, y), what, font=big, fill=0)
         if not lines:
             break
         x = M + d.textlength(what, font=big) + 18
         text = wrap(d, lines, f, WIDTH - M - x)
-        room = (1154 - y) // 42 - (len(rows) - n - 1)          # every other row needs a line as well
+        room = (1162 - y) // 42 - (len(rows) - n - 1)          # every other row needs a line as well
         if len(text) > max(1, room):
             text = text[:max(1, room) - 1] + [fit(d, " ".join(text[max(1, room) - 1:]), f, WIDTH - M - x)]
         for part in text:
@@ -261,7 +275,9 @@ def render(data, out=OUT, now=None):
     head(1190, "DAYS OFF")
     y = 1230
     for name, soon, dates in days_off(bank, now.date()):
-        d.text((M, y), fit(d, name, font(34, True), 460), font=font(34, True), fill=0)
+        d.text((M, y), fit(d, name, font(34, True), 466), font=font(34, True), fill=0)
+        if M + 474 + d.textlength(soon, font=font(32)) + 16 > WIDTH - M - d.textlength(dates, font=font(32)):
+            soon = soon.replace(" more", "")           # "25 days until Mon 19 Apr"
         d.text((M + 474, y + 1), soon, font=font(32), fill=40)
         d.text((WIDTH - M, y + 1), dates, font=font(32), fill=40, anchor="ra")
         y += 48
@@ -270,6 +286,7 @@ def render(data, out=OUT, now=None):
     d.text((WIDTH / 2, 1400), "Weather: Open-Meteo.com · Powered by TfL Open Data · Bank holidays: GOV.UK (OGL v3.0)",
            font=font(19), fill=120, anchor="ma")
 
+    img = img.point([round(v / 17) * 17 for v in range(256)])   # the 16 greys a Kindle can show: a third off the file
     img.save(out, optimize=True)
     print(f"Saved {out}")
 
